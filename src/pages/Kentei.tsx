@@ -173,7 +173,7 @@ export function KenteiCard({
   return (
     <div className="card case-card">
       <div className="muted kentei-meta">
-        {q.level}級・{q.topic}
+        {q.level}級{picked !== null && <>・{q.topic}</>}
       </div>
       <div className="kentei-sentence" lang="ru">
         {picked === null ? q.sentence : filled}
