@@ -1,7 +1,8 @@
 // 検定クイズ(ロシア語能力検定 4〜2級レベル)の出題ロジック。
 // 間違えた問題 → 未出題 → 正解済み(古い順)の優先度で 1 セッションを組む。
 // 2回連続で正解した問題は「習得」とみなし、後回しにする。
-import type { KenteiLevel, KenteiQuestion } from '../data/kenteiRu';
+import { KENTEI_SKILLS, type KenteiLevel, type KenteiQuestion } from '../data/kenteiRu';
+import { ASPECT_RULES } from '../data/aspectRu';
 
 export interface KenteiRecord {
   id: string;
@@ -64,13 +65,50 @@ export function buildSession(
   );
   const ordered = [...shuffle(buckets[0], rand), ...shuffle(buckets[1], rand), ...mastered];
 
-  return shuffle(ordered.slice(0, size), rand).map((q) => {
-    const order = shuffle(
-      q.options.map((_, i) => i),
+  return shuffle(ordered.slice(0, size), rand).map((q) => withShuffledOptions(q, rand));
+}
+
+export function withShuffledOptions(q: KenteiQuestion, rand = Math.random): SessionQuestion {
+  const order = shuffle(
+    q.options.map((_, i) => i),
+    rand,
+  );
+  return { ...q, shuffled: order.map((i) => q.options[i]), shuffledAnswer: order.indexOf(q.answer) };
+}
+
+/** 同じ解き方で解ける問題のグループ。体の問題はルール単位、それ以外は解法単位 */
+export function practiceKey(q: KenteiQuestion) {
+  return q.rule ? `rule:${q.rule}` : `skill:${q.skill}`;
+}
+
+/** 「わからない」の時に出す類題。同じ解法の問題から、同じ級 → 他の級の順に n 問 */
+export function similarQuestions(q: KenteiQuestion, bank: KenteiQuestion[], n = 3, rand = Math.random): SessionQuestion[] {
+  const key = practiceKey(q);
+  const cands = bank.filter((c) => c.id !== q.id && practiceKey(c) === key);
+  const ordered = [
+    ...shuffle(
+      cands.filter((c) => c.level === q.level),
       rand,
-    );
-    return { ...q, shuffled: order.map((i) => q.options[i]), shuffledAnswer: order.indexOf(q.answer) };
-  });
+    ),
+    ...shuffle(
+      cands.filter((c) => c.level !== q.level),
+      rand,
+    ),
+  ];
+  return ordered.slice(0, n).map((c) => withShuffledOptions(c, rand));
+}
+
+/** 問題の解き方(解法名と考え方) */
+export function solutionOf(q: KenteiQuestion): { name: string; howto: string; markers?: string } | undefined {
+  if (q.rule) {
+    const r = ASPECT_RULES.find((x) => x.key === q.rule);
+    if (r) {
+      const which = r.aspect === 'impf' ? '不完了体' : r.aspect === 'pf' ? '完了体' : '';
+      return { name: `${r.name}${which && ` → ${which}`}`, howto: r.summary, markers: r.markers };
+    }
+  }
+  const s = KENTEI_SKILLS.find((x) => x.key === q.skill);
+  return s && { name: s.name, howto: s.howto };
 }
 
 export function nextRecord(prev: KenteiRecord | undefined, q: KenteiQuestion, ok: boolean, now: number): KenteiRecord {

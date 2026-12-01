@@ -1003,3 +1003,47 @@ nav.tabbar a.active {
   color: var(--accent);
   padding: 0;
 }
+
+/* --- わからない → 解き方と類題 --- */
+.kentei-giveup {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.kentei-solution {
+  font-size: 0.88rem;
+  line-height: 1.7;
+  background: var(--bg-input);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 14px;
+}
+
+.kentei-solution-head {
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.kentei-practice {
+  margin-bottom: 14px;
+}
+
+.kentei-practice-head {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  margin-bottom: 4px;
+}
+
+.kentei-practice-item {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+
+.kentei-practice-item .kentei-sentence {
+  font-size: 1.05rem;
+}
+
+.kentei-practice-item .case-explain {
+  margin: 6px 0 0;
+}

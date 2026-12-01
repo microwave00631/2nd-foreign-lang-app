@@ -4,6 +4,8 @@ import { db } from '../db/schema';
 import { KENTEI_LEVELS, KENTEI_RU } from '../data/kenteiRu';
 import {
   buildSession,
+  similarQuestions,
+  solutionOf,
   levelProgress,
   nextRecord,
   bucketOf,
@@ -12,7 +14,7 @@ import {
   type SessionQuestion,
 } from '../lib/kentei';
 import { SpeakButton } from '../components/SpeakButton';
-import { ASPECT_LABEL, ASPECT_RULES } from '../data/aspectRu';
+import { ASPECT_LABEL, ASPECT_RU, ASPECT_RULES } from '../data/aspectRu';
 
 type Phase = 'menu' | 'quiz' | 'done';
 
@@ -42,6 +44,12 @@ export function KenteiPage() {
     const rec = nextRecord(records.get(q.id), q, ok, Date.now());
     setRecords((m) => new Map(m).set(q.id, rec));
     setResults((r) => [...r, ok]);
+    await db.kentei.put(rec);
+  };
+
+  const practiced = async (q: SessionQuestion, ok: boolean) => {
+    const rec = nextRecord(records.get(q.id), q, ok, Date.now());
+    setRecords((m) => new Map(m).set(q.id, rec));
     await db.kentei.put(rec);
   };
 
@@ -145,6 +153,7 @@ export function KenteiPage() {
         key={`${q.id}:${index}`}
         q={q}
         onAnswer={(ok) => void answer(q, ok)}
+        onPractice={(p, ok) => void practiced(p, ok)}
         onNext={() => (index + 1 >= questions.length ? setPhase('done') : setIndex(index + 1))}
       />
     </div>
@@ -155,58 +164,145 @@ export function KenteiCard({
   q,
   onAnswer,
   onNext,
+  onPractice,
 }: {
   q: SessionQuestion;
   onAnswer: (ok: boolean) => void;
   onNext: () => void;
+  /** 「わからない」の後の類題を解いた時(成績だけ記録し、セッションの点数には入れない) */
+  onPractice?: (q: SessionQuestion, ok: boolean) => void;
 }) {
   const [picked, setPicked] = useState<number | null>(null);
+  const [practice, setPractice] = useState<SessionQuestion[] | null>(null);
+  const gaveUp = practice !== null;
+  const done = picked !== null || gaveUp;
   const ok = picked === q.shuffledAnswer;
   const filled = fill(q.sentence, q.shuffled[q.shuffledAnswer]);
 
   const pick = (i: number) => {
-    if (picked !== null) return;
+    if (done) return;
     setPicked(i);
     onAnswer(i === q.shuffledAnswer);
+  };
+
+  // あてずっぽうで当たっても意味がないので、わからない時は不正解扱いにして解き方と類題を出す
+  const giveUp = () => {
+    if (done) return;
+    setPractice(similarQuestions(q, PRACTICE_BANK, 3));
+    onAnswer(false);
   };
 
   return (
     <div className="card case-card">
       <div className="muted kentei-meta">
-        {q.level}級{picked !== null && <>・{q.topic}</>}
+        {q.level}級{done && <>・{q.topic}</>}
       </div>
-      <div className="kentei-sentence" lang="ru">
-        {picked === null ? q.sentence : filled}
-      </div>
-      <div className="muted case-lemma">{q.ja}</div>
-      <div className="quiz-options">
-        {q.shuffled.map((o, i) => {
-          let cls = '';
-          if (picked !== null) {
-            if (i === q.shuffledAnswer) cls = 'correct';
-            else if (i === picked) cls = 'wrong';
-          }
-          return (
-            <button key={i} className={cls} lang="ru" onClick={() => pick(i)}>
-              {o}
-            </button>
-          );
-        })}
-      </div>
-      {picked !== null && (
+      <QuestionBody q={q} picked={picked} done={done} onPick={pick} />
+      {!done && (
+        <button className="btn-secondary kentei-giveup" onClick={giveUp}>
+          🤔 わからない
+        </button>
+      )}
+      {done && (
         <>
           <div className={`answer-feedback ${ok ? 'ok' : 'ng'}`}>
-            {ok ? '⭕ 正解!' : `❌ 正解: ${q.shuffled[q.shuffledAnswer]}`}
+            {ok ? '⭕ 正解!' : gaveUp ? `🤔 正解: ${q.shuffled[q.shuffledAnswer]}` : `❌ 正解: ${q.shuffled[q.shuffledAnswer]}`}
           </div>
           <div className="case-explain" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{ flex: 1 }}>{q.explain}</span>
             <SpeakButton text={filled} lang="ru" />
           </div>
+          {gaveUp && <SolutionNote q={q} />}
           {q.rule && <AspectNote q={q} />}
+          {practice && practice.length > 0 && (
+            <div className="kentei-practice">
+              <div className="kentei-practice-head">同じ解き方で解ける問題</div>
+              {practice.map((p, i) => (
+                <PracticeItem key={p.id} n={i + 1} q={p} onAnswer={(r) => onPractice?.(p, r)} />
+              ))}
+            </div>
+          )}
           <button className="btn-primary" onClick={onNext}>
             次へ
           </button>
         </>
+      )}
+    </div>
+  );
+}
+
+const PRACTICE_BANK = [...KENTEI_RU, ...ASPECT_RU];
+
+function QuestionBody({
+  q,
+  picked,
+  done,
+  onPick,
+}: {
+  q: SessionQuestion;
+  picked: number | null;
+  done: boolean;
+  onPick: (i: number) => void;
+}) {
+  return (
+    <>
+      <div className="kentei-sentence" lang="ru">
+        {done ? fill(q.sentence, q.shuffled[q.shuffledAnswer]) : q.sentence}
+      </div>
+      <div className="muted case-lemma">{q.ja}</div>
+      <div className="quiz-options">
+        {q.shuffled.map((o, i) => {
+          let cls = '';
+          if (done) {
+            if (i === q.shuffledAnswer) cls = 'correct';
+            else if (i === picked) cls = 'wrong';
+          }
+          return (
+            <button key={i} className={cls} lang="ru" onClick={() => onPick(i)}>
+              {o}
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function SolutionNote({ q }: { q: SessionQuestion }) {
+  const s = solutionOf(q);
+  if (!s) return null;
+  return (
+    <div className="kentei-solution">
+      <div className="kentei-solution-head">💡 解き方: {s.name}</div>
+      <div>{s.howto}</div>
+      {s.markers && (
+        <div className="muted">
+          目印: <span lang="ru">{s.markers}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PracticeItem({ n, q, onAnswer }: { n: number; q: SessionQuestion; onAnswer: (ok: boolean) => void }) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const done = picked !== null;
+  const pick = (i: number) => {
+    if (done) return;
+    setPicked(i);
+    onAnswer(i === q.shuffledAnswer);
+  };
+  return (
+    <div className="kentei-practice-item">
+      <div className="muted kentei-meta">
+        類題 {n}({q.level}級)
+      </div>
+      <QuestionBody q={q} picked={picked} done={done} onPick={pick} />
+      {done && (
+        <div className="case-explain">
+          {picked === q.shuffledAnswer ? '⭕ ' : '❌ '}
+          {q.explain}
+        </div>
       )}
     </div>
   );
@@ -220,13 +316,15 @@ function AspectNote({ q }: { q: SessionQuestion }) {
   const rule = ASPECT_RULES.find((r) => r.key === q.rule);
   return (
     <div className="aspect-note">
-      <div lang="ru">
-        {ASPECT_LABEL.map((label, i) => (
-          <span key={label} className={i === q.answer ? 'on' : ''}>
-            {label}: {q.options[i]}
-          </span>
-        ))}
-      </div>
+      {q.options.length === 2 && (
+        <div lang="ru">
+          {ASPECT_LABEL.map((label, i) => (
+            <span key={label} className={i === q.answer ? 'on' : ''}>
+              {label}: {q.options[i]}
+            </span>
+          ))}
+        </div>
+      )}
       {rule && (
         <div className="muted">
           <b>{rule.name}</b> — {rule.summary}

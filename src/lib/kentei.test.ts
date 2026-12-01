@@ -14,6 +14,7 @@ describe('検定クイズの問題集', () => {
     expect(q.answer).toBeLessThan(q.options.length);
     expect(q.id.startsWith(`${q.level}-`)).toBe(true);
     expect(q.explain).not.toBe('');
+    expect(q.skill, `${q.topic} の解法が未登録`).toBeTruthy();
   });
   it('各級に問題がある', () => {
     for (const l of ['4', '3', '2'] as const) expect(KENTEI_RU.filter((q) => q.level === l).length).toBeGreaterThan(20);
@@ -45,7 +46,7 @@ describe('出題', () => {
       expect(q.shuffled[q.shuffledAnswer]).toBe(q.options[q.answer]);
     }
     expect(buildSession(KENTEI_RU, recs, 'wrong').map((q) => q.id).sort()).toEqual([...wrongIds].sort());
-    expect(levelProgress(KENTEI_RU, recs, '4')).toMatchObject({ total: 30, mastered: 0, review: 3 });
+    expect(levelProgress(KENTEI_RU, recs, '4')).toMatchObject({ total: KENTEI_RU.filter((q) => q.level === '4').length, mastered: 0, review: 3 });
   });
 });
 
@@ -73,5 +74,40 @@ describe('体トレーニング', () => {
     const stats = ruleStats(ASPECT_RU, recs);
     expect(stats.get(q.rule!)).toMatchObject({ wrong: 1, review: 1 });
     expect(weakRules(stats)).toEqual([q.rule]);
+  });
+});
+
+import { KENTEI_SKILLS } from '../data/kenteiRu';
+import { practiceKey, similarQuestions, solutionOf } from './kentei';
+
+describe('わからない → 類題', () => {
+  const bank = [...KENTEI_RU, ...ASPECT_RU];
+
+  it('どの問題にも解き方と、同じ解き方の類題が3問ある', () => {
+    const skills = new Set(KENTEI_SKILLS.map((s) => s.key));
+    for (const q of bank) {
+      expect(skills.has(q.skill)).toBe(true);
+      expect(solutionOf(q), q.id).toBeTruthy();
+      const sim = similarQuestions(q, bank, 3);
+      expect(sim, q.id).toHaveLength(3);
+      for (const s of sim) {
+        expect(s.id).not.toBe(q.id);
+        expect(practiceKey(s)).toBe(practiceKey(q));
+        expect(s.shuffled[s.shuffledAnswer]).toBe(s.options[s.answer]);
+      }
+      expect(new Set(sim.map((s) => s.id)).size).toBe(3);
+    }
+  });
+
+  it('体の問題はルール単位で類題を探す', () => {
+    const q = KENTEI_RU.find((x) => x.id === '2-15')!;
+    expect(q.rule).toBe('prohibit');
+    for (const s of similarQuestions(q, bank, 3)) expect(s.rule).toBe('prohibit');
+    expect(solutionOf(q)?.name).toContain('不完了体');
+  });
+
+  it('同じ級の類題を優先する', () => {
+    const q = KENTEI_RU.find((x) => x.id === '4-44')!;
+    for (const s of similarQuestions(q, bank, 3)) expect(s.level).toBe('4');
   });
 });
