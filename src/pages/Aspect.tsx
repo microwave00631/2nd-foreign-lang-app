@@ -42,6 +42,12 @@ export function AspectPage() {
     await db.kentei.put(rec);
   };
 
+  const practiced = async (q: SessionQuestion, ok: boolean) => {
+    const rec = nextRecord(records.get(q.id), q, ok, Date.now());
+    setRecords((m) => new Map(m).set(q.id, rec));
+    await db.kentei.put(rec);
+  };
+
   if (phase === 'menu') {
     return (
       <div>
@@ -157,6 +163,7 @@ export function AspectPage() {
         key={`${q.id}:${index}`}
         q={q}
         onAnswer={(ok) => void answer(q, ok)}
+        onPractice={(p, ok) => void practiced(p, ok)}
         onNext={() => (index + 1 >= questions.length ? setPhase('done') : setIndex(index + 1))}
       />
     </div>
