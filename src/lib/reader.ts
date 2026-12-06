@@ -1,11 +1,12 @@
 // 読む画面: 記事の取得・単語の解説(vocab-reader Edge Function)と、未知語の登録
-import { db, getSettings, type GrammarTags, type Lang, type LookupCacheEntry, type Word, type WordExample } from '../db/schema';
+import { db, type GrammarTags, type Lang, type LookupCacheEntry, type Word, type WordExample } from '../db/schema';
 import { INITIAL_SRS } from './srs';
 import { startOfLocalDay } from './time';
 import { normalizeRu } from './langs';
+import { SUPABASE_URL, accessToken } from './supabase';
 
 export const READER_ENDPOINT: string =
-  import.meta.env.VITE_READER_ENDPOINT ?? 'https://hhuusudriibtpghdimzq.supabase.co/functions/v1/vocab-reader';
+  import.meta.env.VITE_READER_ENDPOINT || `${SUPABASE_URL}/functions/v1/vocab-reader`;
 
 export interface Article {
   url?: string;
@@ -33,20 +34,28 @@ export interface Analysis {
 }
 
 export class ReaderError extends Error {
-  constructor(message: string, readonly needsKey = false) {
+  /**
+   * @param status サーバーの HTTP ステータス(つながらなかったときは 0)
+   * @param needsLogin ログインし直しが必要(401)
+   */
+  constructor(message: string, readonly needsLogin = false, readonly status = 0) {
     super(message);
   }
 }
 
-async function call<T>(body: object, timeoutMs: number): Promise<T> {
-  const { readerKey } = await getSettings();
-  if (!readerKey) throw new ReaderError('設定画面で「読む」のアクセスキーを入力してください', true);
+/**
+ * vocab-reader を呼ぶ。認証はログイン中の Supabase のアクセストークン(Authorization: Bearer)。
+ * サーバー側で署名と、許可したメールアドレスかどうかを確かめる。
+ */
+export async function callReader<T>(body: object, timeoutMs: number): Promise<T> {
+  const token = await accessToken();
+  if (!token) throw new ReaderError('ログインしてください', true, 401);
   if (!navigator.onLine) throw new ReaderError('オフラインです');
   let res: Response;
   try {
     res = await fetch(READER_ENDPOINT, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-app-key': readerKey },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -54,9 +63,14 @@ async function call<T>(body: object, timeoutMs: number): Promise<T> {
     throw new ReaderError('サーバーにつながりませんでした');
   }
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ReaderError(json.error ?? `エラー (${res.status})`, res.status === 401);
+  if (!res.ok) throw new ReaderError(json.error ?? `エラー (${res.status})`, res.status === 401, res.status);
   return json as T;
 }
+
+const call = callReader;
+
+/** このアカウントで使えるか(サーバーの許可リストに入っているか)を確かめる */
+export const checkAccess = () => callReader<{ ok: true; email: string }>({ mode: 'me' }, 10_000);
 
 export const fetchArticle = (url: string) => call<Article>({ mode: 'fetch', url }, 30_000);
 export const analyzeWord = (lang: Lang, word: string, sentence: string) =>

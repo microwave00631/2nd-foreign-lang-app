@@ -1,5 +1,6 @@
-// 翻訳検索: 内蔵辞書 → 外部APIフォールバック(MyMemory / DeepL)
+// 翻訳検索: 内蔵辞書 → 外部APIフォールバック(MyMemory / DeepL はサーバー経由)
 import { db, getSettings, type DictEntry, type Lang, type Lookup } from '../db/schema';
+import { callReader } from './reader';
 
 export interface TranslateResult {
   headword: string;
@@ -70,18 +71,17 @@ async function translateMyMemory(query: string, from: string, to: string, email:
   return text.trim();
 }
 
-async function translateDeepL(query: string, from: string, to: string, apiKey: string): Promise<string | null> {
-  const res = await fetchWithTimeout('https://api-free.deepl.com/v2/translate', {
-    method: 'POST',
-    headers: {
-      Authorization: `DeepL-Auth-Key ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ text: [query], source_lang: from.toUpperCase(), target_lang: to.toUpperCase() }),
-  });
-  if (!res.ok) return null;
-  const json = await res.json();
-  return json?.translations?.[0]?.text?.trim() ?? null;
+/**
+ * DeepL はサーバー(vocab-reader の translate)経由で呼ぶ。キーはサーバーの Secret にだけ置き、ブラウザには持たない。
+ * サーバーに DeepL のキーが無い・失敗したときは null(呼び出し側が MyMemory にフォールバック)。
+ */
+async function translateDeepL(query: string, from: string, to: string): Promise<string | null> {
+  try {
+    const out = await callReader<{ text?: string }>({ mode: 'translate', text: query, from, to }, API_TIMEOUT_MS + 4000);
+    return out.text?.trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 const MYMEMORY_LANG: Record<Lang, string> = { zh: 'zh-CN', th: 'th', ru: 'ru' };
@@ -100,8 +100,8 @@ export async function translateViaApi(lang: Lang, query: string, direction: 'L2t
 
   let translated: string | null = null;
   try {
-    if (settings.apiProvider === 'deepl' && settings.apiKey && lang !== 'th') {
-      translated = await translateDeepL(query, direction === 'JAtoL2' ? 'ja' : lang, direction === 'JAtoL2' ? lang : 'ja', settings.apiKey);
+    if (settings.apiProvider === 'deepl' && lang !== 'th') {
+      translated = await translateDeepL(query, direction === 'JAtoL2' ? 'ja' : lang, direction === 'JAtoL2' ? lang : 'ja');
     }
     if (!translated) {
       translated = await translateMyMemory(query, from, to, settings.apiEmail);

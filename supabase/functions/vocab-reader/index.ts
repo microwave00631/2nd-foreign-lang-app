@@ -4,10 +4,16 @@
 //      記事ページを取得して本文だけを取り出す(ブラウザから直接は CORS で取れないため)
 //  POST { mode: "analyze", lang: "ru", word, sentence } → 単語の文法解説(下の ANALYSIS_TOOL の形)
 //      長押しした単語を、その文の中での形として Claude に解説させる
+//  POST { mode: "translate", text, from, to }        → { text }  DeepL で翻訳(キーはサーバーの Secret だけに置く)
+//  POST { mode: "me" }                               → { ok, email }  このアカウントで使えるかの確認(アプリの入口で使う)
 //
-//  認証: ヘッダ x-app-key が app_secrets.vocab_reader_key と一致すること
-//  必要な Secrets: READER_ANTHROPIC_API_KEY(このアプリ専用のキー。無ければ ANTHROPIC_API_KEY を使う)
-//  任意: READER_MODEL, READER_DAILY_LIMIT(解説の1日あたり上限。既定 300。日付は日本時間)
+//  認証: Authorization: Bearer <Supabase Auth のアクセストークン>(アプリの Google ログイン)。
+//        署名を確かめ、メールアドレスが Secret ALLOWED_EMAILS(カンマ区切り)に入っていること。
+//        共通の合言葉(x-app-key)は使わない
+//  必要な Secrets: ALLOWED_EMAILS, READER_ANTHROPIC_API_KEY(このアプリ専用のキー。無ければ ANTHROPIC_API_KEY を使う)
+//  任意: DEEPL_API_KEY(無ければ translate は 501 を返し、アプリは MyMemory で翻訳する),
+//        READER_MODEL, READER_DAILY_LIMIT(解説の1日あたり上限。既定 300。日付は日本時間)
+//  デプロイ: 認証は関数の中で確かめるので verify_jwt は false のままでよい(true にしても動く)
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { Readability } from "npm:@mozilla/readability@0.5.0";
 import { parseHTML } from "npm:linkedom@0.18.5";
@@ -33,21 +39,71 @@ async function takeQuota(): Promise<boolean> {
 
 const CORS = {
   "access-control-allow-origin": "*",
-  "access-control-allow-headers": "content-type, x-app-key",
+  "access-control-allow-headers": "authorization, content-type, apikey, x-client-info",
   "access-control-allow-methods": "POST, OPTIONS",
 };
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "content-type": "application/json" } });
 
-let cachedKey: string | null = null;
-async function authorized(req: Request) {
-  const key = req.headers.get("x-app-key");
-  if (!key) return false;
-  if (!cachedKey) {
-    const { data } = await db.from("app_secrets").select("value").eq("name", "vocab_reader_key").single();
-    cachedKey = data?.value ?? null;
+// ---------------- 認証(Google ログイン + 許可メール) ----------------
+const ALLOWED_EMAILS = new Set(
+  (Deno.env.get("ALLOWED_EMAILS") ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean),
+);
+
+type Auth = { ok: true; email: string } | { ok: false; res: Response };
+
+/**
+ * Authorization のトークンを確かめる。
+ * getClaims はプロジェクトの公開鍵(JWKS, ES256)で署名と期限を確かめる(Auth サーバーへの問い合わせ不要)。
+ */
+async function authenticate(req: Request): Promise<Auth> {
+  const token = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!token) return { ok: false, res: json({ error: "ログインしてください" }, 401) };
+  const { data, error } = await db.auth.getClaims(token);
+  const claims = data?.claims as Record<string, unknown> | undefined;
+  if (error || !claims || claims.role !== "authenticated" || claims.is_anonymous === true) {
+    return { ok: false, res: json({ error: "ログインの期限が切れました。ログインし直してください" }, 401) };
   }
-  return !!cachedKey && key === cachedKey;
+  if (!ALLOWED_EMAILS.size) {
+    console.error("ALLOWED_EMAILS is not set");
+    return { ok: false, res: json({ error: "サーバーに許可リストが設定されていません" }, 500) };
+  }
+  const email = String(claims.email ?? "").toLowerCase();
+  if (!email || !ALLOWED_EMAILS.has(email)) {
+    return { ok: false, res: json({ error: "このアカウントでは使えません" }, 403) };
+  }
+  return { ok: true, email };
+}
+
+// ---------------- 翻訳(DeepL) ----------------
+const DEEPL_KEY = (Deno.env.get("DEEPL_API_KEY") ?? "").trim();
+const DEEPL_LANGS = new Set(["ja", "zh", "ru"]);
+
+async function translate(body: any) {
+  if (!DEEPL_KEY) return json({ error: "サーバーに DeepL のキーが設定されていません" }, 501);
+  const text = String(body.text ?? "").trim().slice(0, 300);
+  const from = String(body.from ?? "").toLowerCase();
+  const to = String(body.to ?? "").toLowerCase();
+  if (!text || !DEEPL_LANGS.has(from) || !DEEPL_LANGS.has(to) || from === to) {
+    return json({ error: "text / from / to が正しくありません" }, 400);
+  }
+  // Free のキーは末尾が :fx
+  const endpoint = DEEPL_KEY.endsWith(":fx") ? "https://api-free.deepl.com/v2/translate" : "https://api.deepl.com/v2/translate";
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { Authorization: `DeepL-Auth-Key ${DEEPL_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({ text: [text], source_lang: from.toUpperCase(), target_lang: to.toUpperCase() }),
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!res.ok) {
+    console.error(`deepl ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    return json({ error: res.status === 456 ? "DeepL の今月の上限に達しました" : `DeepL のエラー (${res.status})` }, 502);
+  }
+  const out = await res.json();
+  return json({ text: String(out?.translations?.[0]?.text ?? "").trim() });
 }
 
 // ---------------- 記事の取得 ----------------
@@ -282,10 +338,13 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
   try {
     if (req.method !== "POST") return json({ error: "not found" }, 404);
-    if (!(await authorized(req))) return json({ error: "アクセスキーが違います(設定画面で確認してください)" }, 401);
+    const auth = await authenticate(req);
+    if (!auth.ok) return auth.res;
     const body = await req.json().catch(() => ({}));
+    if (body.mode === "me") return json({ ok: true, email: auth.email });
     if (body.mode === "fetch") return await fetchArticle(String(body.url ?? ""));
     if (body.mode === "analyze") return await analyze(body);
+    if (body.mode === "translate") return await translate(body);
     return json({ error: "unknown mode" }, 400);
   } catch (e) {
     console.error(String(e));

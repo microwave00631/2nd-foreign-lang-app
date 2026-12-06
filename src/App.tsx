@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
-import { Gate } from './components/Gate';
+import { AuthGate } from './components/AuthGate';
 import { HomePage } from './pages/Home';
 import { SearchPage } from './pages/Search';
 import { QuizPage } from './pages/Quiz';
@@ -24,7 +24,7 @@ export function App() {
   }, []);
 
   return (
-    <Gate>
+    <AuthGate>
       <SettingsProvider>
         <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '')}>
           <Routes>
@@ -43,6 +43,6 @@ export function App() {
           </Routes>
         </BrowserRouter>
       </SettingsProvider>
-    </Gate>
+    </AuthGate>
   );
 }

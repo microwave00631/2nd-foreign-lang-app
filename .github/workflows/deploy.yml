@@ -28,9 +28,10 @@ jobs:
       - run: npm run build
         env:
           BASE_PATH: /2nd-foreign-lang-app/
-          # 簡易パスコードの合言葉ハッシュ。リポジトリ変数 GATE_HASH で上書き可能。
-          # 未設定なら下のデフォルト(合言葉: nihao-2026)を使う。
-          VITE_GATE_HASH: ${{ vars.GATE_HASH || '0295df06327b5eda7b490dabc14eac970f6e4e4bd3fa1d81ccbac586c6107e3e' }}
+          # ログイン(Supabase Auth)の接続先。未設定ならコード内の既定のプロジェクトを使う。
+          # どちらもブラウザに配る公開前提の値(秘密ではない)
+          VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
       # SPA のディープリンク(/quiz 等)を Pages の 404 フォールバックで処理する
       - run: cp dist/index.html dist/404.html
       - uses: actions/configure-pages@v5

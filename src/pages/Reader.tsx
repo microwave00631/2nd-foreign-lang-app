@@ -52,7 +52,7 @@ interface Picked {
 
 type Sheet =
   | { state: 'loading'; picked: Picked; stage: Stage; startedAt: number }
-  | { state: 'error'; picked: Picked; message: string; needsKey: boolean }
+  | { state: 'error'; picked: Picked; message: string; needsLogin: boolean }
   | { state: 'done'; picked: Picked; analysis: Analysis; saved: SaveResult | null; cached: boolean; saveError?: string; undone?: boolean };
 
 /** 解説ができるまでのどこにいるか(止まったときに画面で分かるように) */
@@ -81,7 +81,7 @@ export function ReaderPage() {
   const [pasteMode, setPasteMode] = useState(false);
   const [pasted, setPasted] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<{ message: string; needsKey: boolean } | null>(null);
+  const [error, setError] = useState<{ message: string; needsLogin: boolean } | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const reqId = useRef(0);
   // 解説を取得中の位置(同じ位置を連打しても API は1回だけ)
@@ -108,7 +108,7 @@ export function ReaderPage() {
       window.scrollTo({ top: 0 });
     } catch (e) {
       const err = e instanceof ReaderError ? e : new ReaderError('読み込めませんでした');
-      setError({ message: err.message, needsKey: err.needsKey });
+      setError({ message: err.message, needsLogin: err.needsLogin });
     } finally {
       setLoading(false);
     }
@@ -171,7 +171,7 @@ export function ReaderPage() {
       } catch (e) {
         if (id !== reqId.current) return;
         const err = e instanceof ReaderError ? e : new ReaderError('解説を取得できませんでした');
-        setSheet({ state: 'error', picked, message: err.message, needsKey: err.needsKey });
+        setSheet({ state: 'error', picked, message: err.message, needsLogin: err.needsLogin });
       }
     },
     [article],
@@ -223,7 +223,7 @@ export function ReaderPage() {
       {error && (
         <p className="error-text">
           {error.message}
-          {error.needsKey && (
+          {error.needsLogin && (
             <>
               {' '}
               → <Link to="/settings">設定へ</Link>
@@ -435,8 +435,8 @@ function WordSheet({
         {sheet.state === 'error' && (
           <>
             <p className="error-text">{sheet.message}</p>
-            {sheet.needsKey ? (
-              <Link to="/settings">設定でアクセスキーを入力</Link>
+            {sheet.needsLogin ? (
+              <Link to="/settings">設定からログインし直す</Link>
             ) : (
               <button className="btn-secondary" onClick={onRetry}>
                 もう一度

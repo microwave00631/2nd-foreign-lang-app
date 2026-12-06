@@ -1,6 +1,6 @@
 # 語彙トレ — 第二外国語 語彙強化PWA
 
-日本語話者向けの、第二外国語(中国語・タイ語・ロシア語)の語彙を間隔反復(SRS)で強化するインストール可能なWebアプリ(PWA)です。バックエンド不要・静的ホスティングのみで動作します。
+日本語話者向けの、第二外国語(中国語・タイ語・ロシア語)の語彙を間隔反復(SRS)で強化するインストール可能なWebアプリ(PWA)です。静的ホスティングで動き、ログインと「読む」・DeepL 翻訳だけ Supabase を使います。
 
 ## 主な機能
 
@@ -30,32 +30,31 @@ npm run preview  # 本番ビルドの確認(SW・通知のテストはこちら�
 
 > Service Worker と通知は本番ビルド(`npm run preview`)でのみ動作します。
 
-## 公開とアクセス制限(簡易パスコード)
+## 公開とログイン(Google)
 
 `claude/language-vocab-app-qnyfyp` / `main` への push で GitHub Pages に自動デプロイされます
 (`.github/workflows/deploy.yml`)。公開URLは `https://microwave00631.github.io/2nd-foreign-lang-app/` です。
 
-アクセス時に**合言葉(パスコード)**の入力を求めます。初期値は **`nihao-2026`** です。
+アプリを開くと **Google でログイン**(Supabase Auth)を求めます。合言葉・アクセスキーはありません。
 
-> ⚠️ これは静的サイト上のクライアント側チェックなので「本物のアクセス制限」ではありません。
-> うっかり訪問者を弾く“やわらかい鍵”であり、技術的にはバンドルを読めば突破できます。
-> 本当に限定公開したい場合は Cloudflare Access 等、配信側で認証する仕組みが必要です。
+- 本当の守りはサーバー側です。Edge Function `vocab-reader` が、ログインのトークン(Supabase Auth が ES256 で署名した JWT)を公開鍵で確かめ、
+  メールアドレスが Secret `ALLOWED_EMAILS` に入っているときだけ記事の取得・Claude の解説・DeepL 翻訳を行います
+- アプリの入口でも同じ確認(`mode: "me"`)をして、許可されていないアカウントには画面を見せません。一度確認できた端末はオフラインでもそのまま使えます
+- Supabase の URL と publishable key はブラウザに配る公開前提の値です(コード内に既定値。リポジトリ変数 `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` で差し替え可)
 
-### 合言葉を変える
+### 初回の設定(一度だけ)
 
-合言葉そのものはリポジトリに入れず、SHA-256 ハッシュだけを使います。新しいハッシュを生成して
-GitHub のリポジトリ変数 `GATE_HASH` に設定すると、次回デプロイから反映されます
-(変数が未設定なら workflow 内のデフォルトを使用)。
+1. **Google Cloud** で OAuth クライアント(種類: ウェブ アプリケーション)を作る
+   - 承認済みのリダイレクト URI: `https://hhuusudriibtpghdimzq.supabase.co/auth/v1/callback`
+   - OAuth 同意画面は「外部」+「テスト中」にして、テストユーザーに自分の Google アカウントだけを入れておくと、他人はそもそもログインできない
+2. **Supabase**(Authentication → Sign In / Providers → Google)で Google を有効にし、1 のクライアント ID とシークレットを入れる
+3. **Supabase**(Authentication → URL Configuration)の Redirect URLs に追加
+   - `https://microwave00631.github.io/2nd-foreign-lang-app/**`
+   - `http://localhost:5173/**`(開発用。必要なら)
+4. **Supabase**(Edge Functions → Secrets)に `ALLOWED_EMAILS` = 使ってよい Google アカウントのメール(カンマ区切り)
+5. `vocab-reader` をデプロイしてから、このブランチをマージ(順番が逆だと、古い関数が新しいアプリのログインを弾く)
 
-```bash
-# 新しい合言葉のハッシュを生成
-node -e 'console.log(require("crypto").createHash("sha256").update("2flang-gate:"+process.argv[1]).digest("hex"))' あなたの合言葉
-```
-
-GitHub: Settings → Secrets and variables → Actions → Variables → New repository variable
-（Name: `GATE_HASH` / Value: 上で出たハッシュ）。合言葉を変えると、既存端末は次回再入力を求められます。
-
-ローカル開発(`npm run dev` / `npm run preview`)では `VITE_GATE_HASH` 未設定のためゲートは無効です。
+ローカル開発(`npm run dev`)でも同じログインを使います(3 の localhost を登録しておく)。
 
 ## スマホで使う(外部サーバー不要・PC+スマホで完結)
 
@@ -113,13 +112,13 @@ PWA単体では「アプリを完全に閉じた状態への定時プッシュ�
 
 - 解説は Claude(既定 `claude-haiku-5-5`、Secret `READER_MODEL` で変更可)。API キーは Secret `READER_ANTHROPIC_API_KEY`(このアプリ専用。未設定なら `ANTHROPIC_API_KEY`)
 - 解説の呼び出しは1日 300 回まで(日本時間で日付が変わるとリセット。Secret `READER_DAILY_LIMIT` で変更可)。回数は `vocab_reader_usage` テーブル
-- アクセスキー: `app_secrets` テーブルの `vocab_reader_key`。アプリの設定画面「読む(ロシア語)」に入力するか、`…/settings?readerKey=<キー>` を一度開くと保存されます
+- 認証: Google ログインのトークン + Secret `ALLOWED_EMAILS`(上の「公開とログイン」参照)。以前の `app_secrets.vocab_reader_key` は使いません
 - エンドポイントはビルド時の `VITE_READER_ENDPOINT` で変更可能
 
 ## 翻訳API
 
 - **MyMemory**(既定): 無料・キー不要。設定でメールアドレスを登録すると1日あたりの利用枠が増えます
-- **DeepL API Free**(任意): 設定画面でAPIキーを入力。中国語のみ対応(DeepLはタイ語非対応のため、タイ語は常にMyMemory)
+- **DeepL**(任意): サーバー(`vocab-reader` の `translate`)経由で呼びます。キーは Edge Function の Secret `DEEPL_API_KEY` にだけ置き、端末には保存しません(未設定なら MyMemory にフォールバック)。中国語・ロシア語のみ(DeepLはタイ語非対応のため、タイ語は常にMyMemory)
 - タイ語のAPI翻訳結果には自動でローマ字読みが付かないため、保存前に読みを手入力します
 
 ## 技術スタック

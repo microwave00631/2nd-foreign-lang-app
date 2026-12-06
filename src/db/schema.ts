@@ -127,15 +127,16 @@ export interface Settings {
   notificationsEnabled: boolean;
   notificationTime: string; // 'HH:mm'
   lastNotifiedDate: string | null; // 'YYYY-MM-DD'
+  /** deepl はサーバー(vocab-reader)経由。キーは端末に持たない */
   apiProvider: 'mymemory' | 'deepl' | 'none';
-  apiKey: string;
   apiEmail: string;
   typingToneStrict: boolean;
   dictVersionImported: { zh: number; th: number };
   streakBest: number;
-  /** 読む画面のサーバー(vocab-reader)用アクセスキー */
-  readerKey: string;
 }
+
+/** 以前は端末に保存していた鍵。Google ログインに切り替えたので、見つけたら消す */
+const LEGACY_SECRET_FIELDS = ['readerKey', 'apiKey'] as const;
 
 export const DEFAULT_SETTINGS: Settings = {
   key: 'app',
@@ -145,12 +146,10 @@ export const DEFAULT_SETTINGS: Settings = {
   notificationTime: '21:00',
   lastNotifiedDate: null,
   apiProvider: 'mymemory',
-  apiKey: '',
   apiEmail: '',
   typingToneStrict: false,
   dictVersionImported: { zh: 0, th: 0 },
   streakBest: 0,
-  readerKey: '',
 };
 
 export class GoiDB extends Dexie {
@@ -184,6 +183,12 @@ export const db = new GoiDB();
 
 export async function getSettings(): Promise<Settings> {
   const s = await db.settings.get('app');
+  if (s && LEGACY_SECRET_FIELDS.some((k) => k in s)) {
+    const rest: Record<string, unknown> = { ...s };
+    for (const k of LEGACY_SECRET_FIELDS) delete rest[k];
+    await db.settings.put(rest as unknown as Settings);
+    return { ...DEFAULT_SETTINGS, ...(rest as Partial<Settings>) };
+  }
   // 後から増えた設定項目が古い保存データに無くても既定値で補う
   return { ...DEFAULT_SETTINGS, ...s };
 }
