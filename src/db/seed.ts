@@ -3,7 +3,7 @@
 import { db, getSettings, saveSettings, type DictEntry } from './schema';
 
 interface RawDictFile {
-  lang: 'zh' | 'th';
+  lang: DictLang;
   version: number;
   entries: {
     h: string; // headword
@@ -15,13 +15,16 @@ interface RawDictFile {
   }[];
 }
 
-// ロシア語は内蔵辞書なし(「読む」で出会った単語を学ぶ)
-const DICT_URLS: Record<'zh' | 'th', string> = {
+type DictLang = 'zh' | 'th' | 'ru';
+
+// ロシア語は「読む」で出会った単語が中心。内蔵辞書は基礎語の補充用
+const DICT_URLS: Record<DictLang, string> = {
   zh: `${import.meta.env.BASE_URL}dict/zh.json`,
   th: `${import.meta.env.BASE_URL}dict/th.json`,
+  ru: `${import.meta.env.BASE_URL}dict/ru.json`,
 };
 
-async function importLang(lang: 'zh' | 'th'): Promise<void> {
+async function importLang(lang: DictLang): Promise<void> {
   const settings = await getSettings();
   let raw: RawDictFile;
   try {
@@ -31,7 +34,8 @@ async function importLang(lang: 'zh' | 'th'): Promise<void> {
   } catch {
     return; // オフラインかつ未precacheの場合のみ。次回起動で再試行。
   }
-  if (raw.version <= settings.dictVersionImported[lang]) return;
+  // 古い設定には ru が無いので 0 扱い
+  if (raw.version <= (settings.dictVersionImported[lang] ?? 0)) return;
 
   const rows: DictEntry[] = raw.entries.map((e, i) => ({
     lang,
@@ -56,4 +60,5 @@ async function importLang(lang: 'zh' | 'th'): Promise<void> {
 export async function seedDictionaries(): Promise<void> {
   await importLang('zh');
   await importLang('th');
+  await importLang('ru');
 }

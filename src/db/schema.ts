@@ -131,7 +131,7 @@ export interface Settings {
   apiProvider: 'mymemory' | 'deepl' | 'none';
   apiEmail: string;
   typingToneStrict: boolean;
-  dictVersionImported: { zh: number; th: number };
+  dictVersionImported: { zh: number; th: number; ru?: number };
   streakBest: number;
 }
 
@@ -148,7 +148,7 @@ export const DEFAULT_SETTINGS: Settings = {
   apiProvider: 'mymemory',
   apiEmail: '',
   typingToneStrict: false,
-  dictVersionImported: { zh: 0, th: 0 },
+  dictVersionImported: { zh: 0, th: 0, ru: 0 },
   streakBest: 0,
 };
 
